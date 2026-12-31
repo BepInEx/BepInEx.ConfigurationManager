@@ -104,7 +104,18 @@ namespace ConfigurationManager
         private PropertyInfo _curLockState;
         private PropertyInfo _curVisible;
         private int _previousCursorLockState;
-        private bool _previousCursorVisible;
+        private bool _previousCursorVisible = true;
+        private bool _hasPreviousCursorState;
+
+        private bool _sceneMembersChecked;
+        private PropertyInfo _sceneCountProp;
+        private MethodInfo _getActiveSceneMethod;
+        private PropertyInfo _sceneNameProp;
+
+        private bool _hasSceneSnapshot;
+        private int _openedSceneCount;
+        private int _openedSceneHash;
+        private string _openedSceneName;
 
         internal int LeftColumnWidth { get; private set; }
         internal int RightColumnWidth => _rightColumnBaseWidth - _resetButtonExtraWidth;
@@ -183,12 +194,24 @@ namespace ConfigurationManager
                     {
                         _previousCursorLockState = _obsoleteCursor ? Convert.ToInt32((bool)_curLockState.GetValue(null, null)) : (int)_curLockState.GetValue(null, null);
                         _previousCursorVisible = (bool)_curVisible.GetValue(null, null);
+                        _hasPreviousCursorState = true;
+                        CaptureSceneSnapshot();
                     }
                 }
                 else
                 {
-                    if (!_previousCursorVisible || _previousCursorLockState != 0) // 0 = CursorLockMode.None
-                        SetUnlockCursor(_previousCursorLockState, _previousCursorVisible);
+                    if (_hasPreviousCursorState && (!_previousCursorVisible || _previousCursorLockState != 0))
+                    {
+                        if (HasSceneChangedSinceOpen())
+                            SetUnlockCursor(0, true);
+                        else
+                            SetUnlockCursor(_previousCursorLockState, _previousCursorVisible);
+                    }
+
+                    _hasPreviousCursorState = false;
+                    _previousCursorLockState = 0;
+                    _previousCursorVisible = true;
+                    _hasSceneSnapshot = false;
                 }
 
                 DisplayingWindowChanged?.Invoke(this, new ValueChangedEventArgs<bool>(value));
@@ -745,6 +768,72 @@ namespace ConfigurationManager
 
                 _curVisible.SetValue(null, cursorVisible, null);
             }
+        }
+
+        private bool EnsureSceneMembers()
+        {
+            if (_sceneMembersChecked)
+                return _sceneCountProp != null && _getActiveSceneMethod != null && _sceneNameProp != null;
+
+            _sceneMembersChecked = true;
+            var sceneManagerType = Type.GetType("UnityEngine.SceneManagement.SceneManager, UnityEngine.CoreModule", false)
+                                   ?? Type.GetType("UnityEngine.SceneManagement.SceneManager, UnityEngine", false);
+            if (sceneManagerType == null)
+                return false;
+
+            _sceneCountProp = sceneManagerType.GetProperty("sceneCount", BindingFlags.Public | BindingFlags.Static);
+            _getActiveSceneMethod = sceneManagerType.GetMethod("GetActiveScene", BindingFlags.Public | BindingFlags.Static, null, Type.EmptyTypes, null);
+            if (_getActiveSceneMethod != null)
+            {
+                var sceneType = _getActiveSceneMethod.ReturnType;
+                _sceneNameProp = sceneType.GetProperty("name", BindingFlags.Public | BindingFlags.Instance);
+            }
+
+            return _sceneCountProp != null && _getActiveSceneMethod != null && _sceneNameProp != null;
+        }
+
+        private bool TryGetSceneState(out int sceneCount, out int activeSceneHash, out string activeSceneName)
+        {
+            sceneCount = 0;
+            activeSceneHash = 0;
+            activeSceneName = null;
+
+            if (!EnsureSceneMembers())
+                return false;
+
+            try
+            {
+                sceneCount = Convert.ToInt32(_sceneCountProp.GetValue(null, null));
+                var scene = _getActiveSceneMethod.Invoke(null, null);
+                if (scene == null)
+                    return false;
+
+                activeSceneHash = scene.GetHashCode();
+                activeSceneName = _sceneNameProp.GetValue(scene, null) as string;
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private void CaptureSceneSnapshot()
+        {
+            _hasSceneSnapshot = TryGetSceneState(out _openedSceneCount, out _openedSceneHash, out _openedSceneName);
+        }
+
+        private bool HasSceneChangedSinceOpen()
+        {
+            if (!_hasSceneSnapshot)
+                return false;
+
+            if (!TryGetSceneState(out var sceneCount, out var activeSceneHash, out var activeSceneName))
+                return false;
+
+            return sceneCount != _openedSceneCount
+                   || activeSceneHash != _openedSceneHash
+                   || !string.Equals(activeSceneName, _openedSceneName, StringComparison.Ordinal);
         }
 
         private sealed class PluginSettingsData
