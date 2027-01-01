@@ -395,10 +395,29 @@ namespace ConfigurationManager
 
             _settingWindowScrollPos = GUILayout.BeginScrollView(_settingWindowScrollPos, false, true);
 
+            try
+            {
+                DrawSettingsList();
+            }
+            finally
+            {
+                GUILayout.EndScrollView();
+            }
+
+            if (!SettingFieldDrawer.DrawCurrentDropdown())
+                DrawTooltip(SettingWindowRect);
+
+            GUI.DragWindow();
+        }
+
+        private void DrawSettingsList()
+        {
             var scrollPosition = _settingWindowScrollPos.y;
             var scrollHeight = SettingWindowRect.height;
+            var isLayout = Event.current.type == EventType.Layout;
 
             GUILayout.BeginVertical();
+            try
             {
                 if (string.IsNullOrEmpty(SearchString))
                 {
@@ -412,9 +431,16 @@ namespace ConfigurationManager
 
                 foreach (var plugin in _filteredSetings)
                 {
-                    var visible = plugin.Height == 0 || currentHeight + plugin.Height >= scrollPosition && currentHeight <= scrollPosition + scrollHeight;
+                    // The scrollbar can clamp its position between Layout and Repaint.
+                    // A box and a spacer are different IMGUI entries, so replay the layout decision.
+                    if (isLayout)
+                    {
+                        plugin.VisibleInLayout = plugin.Height == 0 ||
+                            currentHeight + plugin.Height >= scrollPosition && currentHeight <= scrollPosition + scrollHeight;
+                        currentHeight += plugin.Height;
+                    }
 
-                    if (visible)
+                    if (plugin.VisibleInLayout)
                     {
                         try
                         {
@@ -447,8 +473,6 @@ namespace ConfigurationManager
                             // Needed to avoid GUILayout: Mismatched LayoutGroup.Repaint crashes on large lists
                         }
                     }
-
-                    currentHeight += plugin.Height;
                 }
 
                 if (_showDebug)
@@ -462,13 +486,10 @@ namespace ConfigurationManager
                     GUILayout.Space(70);
                 }
             }
-            GUILayout.EndVertical();
-            GUILayout.EndScrollView();
-
-            if (!SettingFieldDrawer.DrawCurrentDropdown())
-                DrawTooltip(SettingWindowRect);
-
-            GUI.DragWindow();
+            finally
+            {
+                GUILayout.EndVertical();
+            }
         }
 
         private void DrawTips()
@@ -752,6 +773,7 @@ namespace ConfigurationManager
             public BepInPlugin Info;
             public List<PluginSettingsGroupData> Categories;
             public int Height;
+            public bool VisibleInLayout = true;
             public string Website;
 
             private bool _collapsed;
